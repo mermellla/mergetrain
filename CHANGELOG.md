@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### Fork additions
+
+- Add **Merge Captain** (`merge-captain`, package `merge_captain`), an on-demand
+  orchestration layer for this fork. It discovers outstanding changes, builds a
+  dependency-aware dry-run plan, admits explicitly selected changes into the
+  existing queue and reports classified outcomes. It calls mergetrain only
+  through machine contract 5 and changes no engine behavior, command, MCP tool,
+  configuration field or queue state. See [UPSTREAM.md](UPSTREAM.md) and
+  [docs/merge-captain/](docs/merge-captain/README.md).
+
 ## 3.8.0 - 2026-12-18
 
 ### Upgrade notes

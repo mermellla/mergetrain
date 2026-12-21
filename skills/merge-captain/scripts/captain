@@ -1,0 +1,20 @@
+#!/bin/sh
+# Locate the merge-captain CLI. This launcher never downloads or installs
+# anything: an unreviewed install is not something a skill should do for you.
+set -eu
+
+if command -v merge-captain >/dev/null 2>&1; then
+  exec merge-captain "$@"
+fi
+for python in python3 python; do
+  if command -v "$python" >/dev/null 2>&1 &&
+    "$python" -c "import merge_captain" >/dev/null 2>&1; then
+    exec "$python" -m merge_captain "$@"
+  fi
+done
+
+echo "merge-captain is not installed in this environment." >&2
+echo "Ask the operator to install the reviewed fork release, for example:" >&2
+echo '  uv tool install "git+https://github.com/mermellla/mergetrain@<reviewed tag or commit>"' >&2
+echo "Do not fall back to merging or pushing branches by hand." >&2
+exit 127

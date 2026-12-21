@@ -1,0 +1,64 @@
+# Merge Captain policy for a repository hosted on GitHub. The host adapter is
+# optional and read-only: it adds open pull requests, reviews and check runs as
+# evidence through the `gh` CLI you are already signed in to. Remove the `host`
+# block (or set `adapter: git`) and everything else keeps working.
+version: 1
+
+# Pin the logical identity so change IDs survive a move to another host.
+repository:
+  id: example-org/example-app
+
+target:
+  branch: develop
+  remote: origin
+
+discovery:
+  sources: [worktrees, local-branches, remote-branches, handoffs, host]
+  include: ["*"]
+  exclude: [main, develop, "dependabot/*"]
+
+host:
+  adapter: github
+  repository: example-org/example-app
+
+dependencies:
+  explicit_trailer: Depends-On     # also read from pull request descriptions
+  on_suspected: serialize          # one of a suspected-interacting pair per batch
+
+risk:
+  rules:
+    - name: payments
+      paths: ["src/payments/**"]
+      level: high
+  large_change:
+    files: 40
+    level: medium
+
+protected_paths:
+  - .mergetrain.yaml
+  - .merge-captain.yaml
+  - .github/workflows/**
+
+admission:
+  max_batch_size: 8
+  require_approval: [high, critical]
+  require_review: [high, critical]   # an independent review of the exact commit
+
+publish:
+  unattended: false
+
+release:
+  source: develop
+  target: main
+
+classification:
+  build_gates: [build]
+  infrastructure_patterns:
+    - "ECONNRESET|ETIMEDOUT|EAI_AGAIN"
+    - "Could not resolve host"
+    - "429 Too Many Requests"
+
+# Names (shell-style patterns) removed from the environment of validation runs,
+# so candidate code under test never sees publication or production secrets.
+security:
+  validation_env_denylist: ["GH_TOKEN", "GITHUB_TOKEN", "*_DEPLOY_KEY", "PROD_*"]

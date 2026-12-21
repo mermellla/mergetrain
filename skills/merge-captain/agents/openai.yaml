@@ -1,0 +1,8 @@
+interface:
+  display_name: "Merge Captain"
+  short_description: "Plan, queue, validate and publish agent branches through mergetrain"
+  default_prompt: "Plan the outstanding changes for this repository without merging anything."
+
+# Integration is always a deliberate request, never something to infer.
+policy:
+  allow_implicit_invocation: false

@@ -1,0 +1,47 @@
+# Merge Captain policy for any Git remote (Forgejo, Gitea, a bare repository
+# over SSH, ...). No host API is used: changes are discovered from worktrees,
+# branches and recorded handoffs. Save as `.merge-captain.yaml` in the control
+# checkout and land it on the target branch before use.
+version: 1
+
+target:
+  branch: develop          # must equal git.integration_branch in .mergetrain.yaml
+  remote: origin
+
+discovery:
+  sources: [worktrees, local-branches, remote-branches, handoffs]
+  include: ["agent/*", "feature/*", "fix/*"]
+  exclude: [main, develop, "release/*"]
+
+host:
+  adapter: git
+
+components:
+  api: ["src/api/**"]
+  web: ["web/**"]
+
+risk:
+  default: low
+  rules:
+    - name: authentication
+      paths: ["src/auth/**"]
+      level: high
+    - name: database
+      paths: ["**/migrations/**"]
+      level: high
+
+# A change to any of these is blocked: verification must not be editable by the
+# change it verifies. Add every script your gates run.
+protected_paths:
+  - .mergetrain.yaml
+  - .merge-captain.yaml
+  - scripts/ci/**
+
+admission:
+  max_batch_size: 6
+  require_approval: [high, critical]
+  on_protected_path_change: block
+
+publish:
+  unattended: false            # a person confirms every publication
+  require_durable_state: true

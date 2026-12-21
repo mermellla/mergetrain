@@ -72,6 +72,8 @@ dev = [
 
 [project.scripts]
 mergetrain = "mergetrain.cli:main"
+# Fork addition: the Merge Captain orchestration layer (see UPSTREAM.md).
+merge-captain = "merge_captain.cli:main"
 
 [project.urls]
 Homepage = "https://github.com/yongjip/mergetrain"
@@ -97,7 +99,7 @@ ignore = ["E501"]
 
 [tool.mypy]
 python_version = "3.10"
-files = ["src/mergetrain"]
+files = ["src/mergetrain", "src/merge_captain"]
 ignore_missing_imports = true
 # First adoption: lenient (no strict-mode annotation requirements). Tighten
 # incrementally as modules gain full annotations.
@@ -137,7 +139,12 @@ precision = 1
 show_missing = true
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/mergetrain"]
+packages = ["src/mergetrain", "src/merge_captain"]
+
+# Fork addition: ship the portable skill inside the wheel so
+# `merge-captain install-skill` works without a source checkout.
+[tool.hatch.build.targets.wheel.force-include]
+"skills/merge-captain" = "merge_captain/_skill"
 
 [tool.hatch.build.targets.sdist]
 include = [
@@ -168,4 +175,5 @@ include = [
   "/mcp_config.json",
   "/skills",
   "/server.json",
+  "/UPSTREAM.md",
 ]
