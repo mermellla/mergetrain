@@ -1,0 +1,33 @@
+# Conservative first-pilot policy (see docs/merge-captain/pilot-dossier.md).
+# It targets a temporary integration branch, never the live development or
+# production branch, and every publication is confirmed by a person.
+version: 1
+
+target:
+  branch: integration/merge-captain-pilot
+  remote: origin
+
+discovery:
+  sources: [worktrees, local-branches, handoffs]   # only work present locally
+  include: ["agent/*", "claude/*", "codex/*"]
+  exclude: [main, develop, "integration/*"]
+
+host:
+  adapter: git
+
+protected_paths:
+  - .mergetrain.yaml
+  - .merge-captain.yaml
+  - .github/workflows/**
+
+admission:
+  max_batch_size: 3                       # small trains while the pilot proves out
+  require_approval: [medium, high, critical]
+  on_protected_path_change: block
+
+risk:
+  default: medium                         # everything needs a recorded approval
+
+publish:
+  unattended: false
+  require_durable_state: true
