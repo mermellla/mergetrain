@@ -19,6 +19,8 @@ HOLD = "hold"
 BLOCKED = "blocked"
 QUEUED = "queued"
 MERGED = "merged"
+# Validated here and handed to an external publisher (publish.mode: handoff).
+HANDED_OFF = "handed_off"
 
 
 def change_id(repository_id: str, target: str, source_sha: str) -> str:
@@ -95,6 +97,7 @@ class ChangeRecord:
     merged_equivalent: str | None = None
     stacked_on: str | None = None
     diverged_with: list[str] = field(default_factory=list)
+    handoff: dict[str, Any] | None = None
     annotations: list[dict[str, Any]] = field(default_factory=list)
 
     @property
@@ -144,4 +147,5 @@ class ChangeRecord:
             "origin": self.origin,
             "discovered_via": self.discovered_via,
             "admission": self.admission,
+            "handoff": self.handoff,
         }

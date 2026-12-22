@@ -28,6 +28,11 @@ steps 5 to 7 collapse into `execute --unattended`, in which the engine
 validates and publishes in one run. That path skips the separate `validate`
 step by design.
 
+In a repository that publishes through its own broker or review process
+(`publish.mode: handoff`), steps 6 and 7 become: `execute` writes the ordered
+manifest and stops, and the repository's publisher merges each change under its
+own approval. Merge Captain never merges there.
+
 Steps 4, 5 and 6 each need their own instruction. Asking for a plan does not
 authorize queueing; "queue these" does not authorize validation; a validated
 train is not approved for publication.

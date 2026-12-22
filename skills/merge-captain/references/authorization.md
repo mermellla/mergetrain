@@ -39,6 +39,14 @@ The boundaries that actually enforce publication are:
 
 Treat a missing or stale approval as a stop, not an obstacle.
 
+## Hand-off mode
+
+Where the policy sets `publish.mode: handoff`, nobody publishes through
+mergetrain. `execute` produces a manifest of what was validated together and in
+which order. The manifest is evidence for the repository's own publisher, whose
+review, approval and checks still apply to every member. It is never an
+approval, and an agent never merges its members.
+
 ## Unattended publication
 
 `execute --unattended` runs only when all of these hold: the reviewed policy

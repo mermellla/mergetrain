@@ -22,6 +22,7 @@ and recovery. Merge Captain decides nothing the engine already decides.
 | [pilot-dossier.md](pilot-dossier.md) | adopting it in the first pilot repository |
 | [assessment.md](assessment.md) | what mergetrain already provides and what was added |
 | [adr-0001-architecture.md](adr-0001-architecture.md) | the architecture decision |
+| [adr-0002-handoff-mode.md](adr-0002-handoff-mode.md) | why and how publication can be left to another system |
 | [status-report.md](status-report.md) | test results, limitations, deferred features |
 | [../../UPSTREAM.md](../../UPSTREAM.md) | tracking upstream mergetrain |
 
@@ -124,6 +125,7 @@ Each change gets one decision:
 | `hold` | waiting on something: a prerequisite, an approval, a review, a clean worktree |
 | `blocked` | policy forbids it as it stands (protected path, cycle, fork, missing dependency) |
 | `queued` | the engine already holds this exact commit |
+| `handed_off` | validated here and handed to the repository's own publisher (hand-off mode) |
 | `merged` | the target already contains it (including squash merges) |
 
 Every unmet criterion is listed with a stable `code`. Dependencies are marked
@@ -156,6 +158,36 @@ Unattended publication is an opt-in, three-step path: record a `publish`
 approval for each change, `queue`, then `execute --unattended`. The engine
 validates and publishes in one run. Do not run `validate` in between: a train
 that was validated separately is published only by a person's confirmation.
+
+### Publishing through another system (hand-off mode)
+
+Some repositories already have one sanctioned path onto the target branch: a
+merge broker, or a reviewed pull request that a person merges. There, set
+
+```yaml
+publish:
+  mode: handoff
+  publisher: merge broker      # a label used in reports
+```
+
+Merge Captain then plans, queues and validates as usual, but `execute` never
+publishes. It writes an ordered manifest of the validated changes, with each
+exact commit and the tree that was tested, releases the queue, and stops:
+
+```sh
+merge-captain queue --branch agent/login --branch agent/search
+merge-captain validate
+merge-captain execute --write-manifest handoff.json     # HANDED_OFF, nothing pushed
+```
+
+The publisher merges the members in that order under its own review and checks.
+`merge-captain status` follows the result on the target itself: `in_progress`
+while members land, `published_as_validated` once the target's tree equals the
+tested tree, and `stale` if anything else lands first, in which case the
+remaining changes return to `admit` to be validated again. Validation done
+against an older target is never handed on.
+
+In this mode the engine needs no push credential, and should not have one.
 
 ### Stacked branches
 
@@ -191,7 +223,9 @@ All keys are optional except `version`. Unknown keys are rejected.
 | `admission.require_review` | `[]` | risk levels needing an independent review of the exact commit |
 | `admission.on_protected_path_change` | `block` | or `require-approval` (scope `policy-change`) |
 | `admission.freeze` | inactive | `{active: true, reason: "…"}` stops admission and publication |
-| `publish.unattended` | `false` | allow publication on bound approvals without a prompt |
+| `publish.mode` | `engine` | `engine`: mergetrain publishes. `handoff`: an external publisher does, and `execute` writes a manifest instead |
+| `publish.publisher` | `external publisher` | label for that publisher in reports |
+| `publish.unattended` | `false` | allow publication on bound approvals without a prompt (engine mode only) |
 | `publish.require_durable_state` | `true` | refuse publication in an ephemeral environment |
 | `publish.require_admission` | `true` | audit the queue before validating or publishing |
 | `release.source`, `release.target` | none | branches for `release` |

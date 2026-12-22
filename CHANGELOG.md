@@ -11,6 +11,11 @@
   through machine contract 5 and changes no engine behavior, command, MCP tool,
   configuration field or queue state. See [UPSTREAM.md](UPSTREAM.md) and
   [docs/merge-captain/](docs/merge-captain/README.md).
+- Merge Captain: add hand-off mode (`publish.mode: handoff`) for repositories
+  whose own merge broker or reviewed pull requests are the only path onto the
+  target branch. `execute` then writes an ordered manifest of the validated
+  changes and never publishes; `status` checks what landed against the tree
+  that was tested. Engine behavior is unchanged.
 
 ## 3.8.0 - 2026-12-18
 

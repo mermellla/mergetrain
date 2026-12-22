@@ -30,9 +30,9 @@ from .context import Context
 from .errors import CaptainError
 from .gitio import Git, clean_text, is_safe_name, is_sha
 from .ledger import APPROVAL_SCOPES, utc_now
-from .planner import Plan, audit_trains, build_plan, validation_notes
+from .planner import Plan, audit_trains, build_plan, handoff_overview, validation_notes
 from .policy import RISK_LEVELS
-from .records import ADMIT, MERGED, QUEUED, ChangeRecord, change_id
+from .records import ADMIT, HANDED_OFF, MERGED, QUEUED, ChangeRecord, change_id
 
 _SAFE_NAME = re.compile(r"[^A-Za-z0-9._-]+")
 
@@ -99,6 +99,8 @@ def status(ctx: Context) -> dict[str, Any]:
         "summary": current.counts(),
         "queued": [_summary(r) for r in current.records if r.decision == QUEUED],
         "admissible": [_summary(r) for r in current.records if r.decision == ADMIT],
+        "handed_off": [_summary(r) for r in current.records if r.decision == HANDED_OFF],
+        "handoffs": handoff_overview(ctx),
         "needs_attention": [
             _summary(r)
             for r in current.records
@@ -207,6 +209,7 @@ def queue(
     selectors: list[str],
     all_admissible: bool,
     materialize: bool = False,
+    revalidate: bool = False,
 ) -> dict[str, Any]:
     ctx.require_mutation_allowed("queue")
     if not selectors and not all_admissible:
@@ -257,7 +260,17 @@ def queue(
         if record.decision == QUEUED:
             already.append(entry)
             continue
-        if record.decision != ADMIT:
+        if record.decision == HANDED_OFF and not revalidate:
+            refused.append(
+                {
+                    **entry,
+                    "code": "already_handed_off",
+                    "detail": "validated and handed off, and that hand-off still holds; "
+                    "pass --revalidate to test it again anyway",
+                }
+            )
+            continue
+        if record.decision not in (ADMIT, HANDED_OFF):
             code = "already_merged" if record.decision == MERGED else "not_admissible"
             refused.append({**entry, "code": code})
             continue
@@ -281,7 +294,12 @@ def queue(
                 }
             )
             continue
-        auto = ctx.policy.publish_unattended and "publish" in record.approval["scopes"]
+        # In hand-off mode the engine must never hold a publish approval.
+        auto = (
+            ctx.policy.publish_mode == "engine"
+            and ctx.policy.publish_unattended
+            and "publish" in record.approval["scopes"]
+        )
         outcome = _enqueue(ctx, record, auto=auto)
         if outcome["ok"]:
             in_queue.add(record.change_id)
@@ -487,7 +505,11 @@ def validate(ctx: Context) -> dict[str, Any]:
         "pushed": False,
         "next": {
             "mode": "execute",
-            "authorization": "Validation does not authorize publication.",
+            "authorization": (
+                "Validation does not authorize a hand-off to the publisher."
+                if ctx.policy.publish_mode == "handoff"
+                else "Validation does not authorize publication."
+            ),
         },
     }
 
@@ -521,6 +543,142 @@ def _observe_publication(ctx: Context, members: list[ChangeRecord]) -> list[dict
     return landed
 
 
+def _release_train(ctx: Context, job_ids: list[int], note: str) -> bool:
+    """Free the engine queue of a validated train it will never publish."""
+
+    # Cancelling one member of a validated train cancels the whole train.
+    for job_id in job_ids:
+        ctx.engine.cancel(job_id, note=note)
+    active = {
+        job.get("id")
+        for key in ("recent_jobs", "attention_jobs")
+        for job in ctx.engine.status(limit=200).get(key) or []
+        if job.get("state") != "done"
+    }
+    return not active & set(job_ids)
+
+
+def _hand_off(ctx: Context, current: Plan) -> dict[str, Any]:
+    """Turn the validated train into an ordered manifest for another publisher.
+
+    Nothing is pushed. The manifest is evidence of what was tested together; it
+    approves nothing, and the publisher applies its own review and checks.
+    """
+
+    base: dict[str, Any] = {
+        "schema_version": SCHEMA_VERSION,
+        "kind": "handoff",
+        "pool": ctx.pool,
+        "publisher": ctx.policy.publisher,
+        "pushed": False,
+    }
+    queued = [r for r in current.records if r.decision == QUEUED]
+    ready = sorted(
+        (r for r in queued if r.queue.get("state") == "ready"),
+        key=lambda record: int(record.queue["job_id"]),
+    )
+    if not ready:
+        waiting = [r.branch for r in queued if r.queue.get("state") == "waiting"]
+        return {
+            **base,
+            "result": "nothing_to_hand_off",
+            "detail": (
+                f"{len(waiting)} queued change(s) are not validated yet; run validate first"
+                if waiting
+                else "no validated train"
+            ),
+            "engine": _engine_view(ctx),
+        }
+    jobs = [current.engine_jobs[int(r.queue["job_id"])] for r in ready]
+    job_ids = [int(job["job_id"]) for job in jobs]
+    train_ids = {job.get("train_id") for job in jobs}
+    in_train = [
+        job
+        for job in current.engine_jobs.values()
+        if job["state"] == "ready" and job.get("train_id") in train_ids
+    ]
+    if len(train_ids) != 1 or len(in_train) != len(jobs):
+        raise CaptainError(
+            "queue_audit_failed",
+            "the validated train holds jobs that do not match assessed changes; "
+            "resolve them before handing anything off",
+            needs_human=True,
+        )
+    validated_base = str(jobs[0].get("validation_base_sha") or "")
+    combined = str(jobs[0].get("combined_sha") or "")
+    tree = ctx.git.tree_of(combined) if combined else None
+    if validated_base != ctx.target_sha or tree is None:
+        # The engine would re-run the gates before its own push. Here there is
+        # no such push, so a result for an older base is not handed on.
+        released = _release_train(ctx, job_ids, "merge-captain: validation went stale")
+        return {
+            **base,
+            "result": "validation_stale",
+            "detail": f"{ctx.target_branch} moved from {validated_base[:12]} to "
+            f"{str(ctx.target_sha)[:12]} after validation; queue and validate again",
+            "queue_released": released,
+            "changes": [_summary(r) for r in ready],
+            "engine": _engine_view(ctx),
+        }
+    members = [
+        {
+            "order": index,
+            "change_id": record.change_id,
+            "branch": record.branch,
+            "source_sha": record.sha,
+            "title": record.title,
+            "risk": record.risk["level"],
+            "proposal": (record.external or {}).get("number"),
+            "proposal_url": (record.external or {}).get("url"),
+        }
+        for index, record in enumerate(ready, start=1)
+    ]
+    data = {
+        "target": ctx.target_branch,
+        "target_sha": validated_base,
+        "combined_sha": combined,
+        "combined_tree": tree,
+        "train_id": jobs[0].get("train_id"),
+        "validated_at": jobs[0].get("validated_at"),
+        "policy_hash": ctx.trust.policy_hash,
+        "destination": ctx.destination,
+        "publisher": ctx.policy.publisher,
+        "gates": ctx.engine_info.get("gates"),
+        "engine_version": ctx.engine_info.get("version"),
+        "members": members,
+    }
+    # Recorded before the queue is released, so an interruption between the
+    # two leaves evidence and a queue that `resume` and `status` can explain.
+    event = ctx.ledger.append("publication_handoff", data)
+    released = _release_train(ctx, job_ids, f"merge-captain: handed off ({event['id'][:12]})")
+    return {
+        **base,
+        "result": "handed_off",
+        "manifest": {
+            "schema_version": SCHEMA_VERSION,
+            "kind": "publication_handoff",
+            "handoff_id": event["id"],
+            "created_at": event["ts"],
+            "pool": ctx.pool,
+            **{key: value for key, value in data.items() if key != "target"},
+            "target": {"branch": ctx.target_branch, "validated_sha": validated_base},
+            "verify": (
+                f"Publish the members in this order. Afterwards the tree of "
+                f"{ctx.target_branch} should equal combined_tree; `merge-captain status` "
+                "checks it."
+            ),
+            "authorization": (
+                "Evidence of what was validated together. It approves nothing: the "
+                f"{ctx.policy.publisher} applies its own review, approval and checks to "
+                "each member."
+            ),
+        },
+        "queue_released": released,
+        "needs_human": not released,
+        "engine": _engine_view(ctx),
+    }
+
+
 def execute(ctx: Context, *, unattended: bool = False, interactive: bool = False) -> dict[str, Any]:
     ctx.require_mutation_allowed("execute")
     policy = ctx.policy
@@ -530,6 +688,19 @@ def execute(ctx: Context, *, unattended: bool = False, interactive: bool = False
             f"publication is frozen: {policy.freeze_reason or 'no reason given'}",
             needs_human=True,
         )
+    if policy.publish_mode == "handoff":
+        if unattended or interactive:
+            raise CaptainError(
+                "publication_external",
+                f"this repository publishes through its {policy.publisher}; Merge Captain "
+                "hands off a validated train and never publishes here",
+                needs_human=True,
+            )
+        _require_no_pending_recovery(ctx, "execute")
+        handoff_plan = build_plan(ctx)
+        if policy.require_admission:
+            _require_clean_audit(handoff_plan, "execute")
+        return _hand_off(ctx, handoff_plan)
     if policy.require_durable_state and ctx.environment["durability"] == "ephemeral":
         raise CaptainError(
             "ephemeral_state",
@@ -754,6 +925,8 @@ def resume(ctx: Context) -> dict[str, Any]:
         "reconciled_submissions": reconciled,
         "landed": [_summary(r) for r in current.records if r.decision == MERGED],
         "in_queue": [_summary(r) for r in current.records if r.decision == QUEUED],
+        "handed_off": [_summary(r) for r in current.records if r.decision == HANDED_OFF],
+        "handoffs": handoff_overview(ctx),
         "not_queued": [_summary(r) for r in current.records if r.decision == ADMIT],
         "queue_audit": audit_trains(current),
         "engine": engine,

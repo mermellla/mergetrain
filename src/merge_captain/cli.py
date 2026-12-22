@@ -18,7 +18,15 @@ from .context import build_context
 from .errors import CaptainError
 
 # Results that mean "the command ran, and the requested outcome did not happen".
-_UNSUCCESSFUL = {"nothing_queued", "not_run", "not_published", "failed", "none"}
+_UNSUCCESSFUL = {
+    "nothing_queued",
+    "not_run",
+    "not_published",
+    "failed",
+    "none",
+    "nothing_to_hand_off",
+    "validation_stale",
+}
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -60,6 +68,11 @@ def _parser() -> argparse.ArgumentParser:
     item.add_argument(
         "--materialize", action="store_true", help="create missing local worktrees first"
     )
+    item.add_argument(
+        "--revalidate",
+        action="store_true",
+        help="queue a change again although its hand-off still holds",
+    )
 
     add("validate", "Integrate and test the queued changes. Never pushes.")
 
@@ -72,6 +85,9 @@ def _parser() -> argparse.ArgumentParser:
         "--unattended",
         action="store_true",
         help="publish changes that carry a bound publish approval (policy must allow it)",
+    )
+    item.add_argument(
+        "--write-manifest", metavar="PATH", help="hand-off mode: also write the manifest to a file"
     )
 
     add("resume", "Reconcile an interrupted session against Git and the queue.")
@@ -152,11 +168,18 @@ def _dispatch(args: argparse.Namespace) -> dict[str, Any]:
             selectors=[*args.change, *args.branch],
             all_admissible=args.all_admissible,
             materialize=args.materialize,
+            revalidate=args.revalidate,
         )
     if mode == "validate":
         return operations.validate(ctx)
     if mode == "execute":
-        return operations.execute(ctx, unattended=args.unattended, interactive=args.interactive)
+        report = operations.execute(ctx, unattended=args.unattended, interactive=args.interactive)
+        if args.write_manifest and report.get("manifest"):
+            Path(args.write_manifest).write_text(
+                json.dumps(report["manifest"], indent=2, sort_keys=True) + "\n", encoding="utf-8"
+            )
+            report["manifest_path"] = str(Path(args.write_manifest).resolve())
+        return report
     if mode == "resume":
         return operations.resume(ctx)
     if mode == "release":
@@ -227,9 +250,8 @@ def _render(report: dict[str, Any]) -> str:
             f"{target['branch']} @ {str(target['sha'])[:10]}"
         )
         lines.append(
-            "  admit {admit}  hold {hold}  blocked {blocked}  queued {queued}  merged {merged}".format(
-                **summary
-            )
+            "  admit {admit}  hold {hold}  blocked {blocked}  queued {queued}  "
+            "handed off {handed_off}  merged {merged}".format(**summary)
         )
         for change in report["changes"]:
             lines.append(
@@ -257,7 +279,7 @@ def _render(report: dict[str, Any]) -> str:
             f"{str(headline).upper()}: {engine.get('summary')} "
             f"(pool {report['pool']['target']}, {report['environment']['durability']} state)"
         )
-        for key in ("queued", "admissible", "needs_attention"):
+        for key in ("queued", "admissible", "handed_off", "needs_attention"):
             if report[key]:
                 lines.append(f"{key.replace('_', ' ')}:")
                 lines += [_change_line(item) for item in report[key]]
@@ -281,6 +303,23 @@ def _render(report: dict[str, Any]) -> str:
             lines.append(f"  job {item['job_id']} {item['branch']}: {item['class']} ({item['basis']})")
         if report.get("reason"):
             lines.append(f"  {report['reason']['code']}: {report['reason']['detail']}")
+    elif kind == "handoff":
+        lines.append(f"{str(report['result']).upper()} (nothing was pushed)")
+        if report.get("manifest"):
+            manifest = report["manifest"]
+            lines.append(
+                f"Validated together on {manifest['target']['branch']} @ "
+                f"{manifest['target']['validated_sha'][:10]}; publish through the "
+                f"{report['publisher']} in this order:"
+            )
+            for member in manifest["members"]:
+                proposal = f" (#{member['proposal']})" if member.get("proposal") else ""
+                lines.append(
+                    f"  {member['order']}. {member['branch']}{proposal} {member['source_sha'][:10]}"
+                )
+            lines.append("Next: the publisher's own review and approval for each change.")
+        elif report.get("detail"):
+            lines.append(f"  {report['detail']}")
     elif kind == "execution":
         lines.append(f"{str(report['result']).upper()}")
         if report["result"] == "awaiting_confirmation":

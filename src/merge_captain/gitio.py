@@ -250,6 +250,17 @@ class Git:
         out = self.out("log", "-1", "--format=%ct", sha)
         return int(out) if out.isdigit() else 0
 
+    def tree_of(self, ref: str) -> str | None:
+        completed = self.run("rev-parse", "--verify", "--quiet", f"{ref}^{{tree}}", check=False)
+        sha = completed.stdout.strip()
+        return sha if completed.returncode == 0 and is_sha(sha) else None
+
+    def foreign_commits(self, tip: str, base: str, members: list[str]) -> list[str]:
+        """Non-merge commits in ``base..tip`` that belong to none of ``members``."""
+
+        out = self.out("rev-list", "--no-merges", "--max-count=500", tip, "--not", base, *members)
+        return [line for line in out.splitlines() if line]
+
     # -- patch equivalence (squash-merge detection) ---------------------------
 
     def cherry_equivalent(self, upstream: str, head: str) -> list[str]:

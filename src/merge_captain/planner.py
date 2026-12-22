@@ -15,9 +15,9 @@ from .adapters import HostChange, build_adapter
 from .context import Context
 from .discovery import discover
 from .errors import CaptainError
-from .gitio import clean_text, stable_hash
+from .gitio import clean_text, is_sha, stable_hash
 from .ledger import utc_now
-from .records import ADMIT, BLOCKED, HOLD, MERGED, QUEUED, ChangeRecord, Evidence
+from .records import ADMIT, BLOCKED, HANDED_OFF, HOLD, MERGED, QUEUED, ChangeRecord, Evidence
 
 ACTIVE_ENGINE_STATES = ("waiting", "running", "ready", "attention")
 
@@ -62,7 +62,7 @@ class Plan:
         return matches[0] if matches else None
 
     def counts(self) -> dict[str, int]:
-        result = dict.fromkeys((ADMIT, HOLD, BLOCKED, QUEUED, MERGED), 0)
+        result = dict.fromkeys((ADMIT, HOLD, BLOCKED, QUEUED, HANDED_OFF, MERGED), 0)
         for record in self.records:
             result[record.decision] += 1
         return result
@@ -85,6 +85,7 @@ class Plan:
                     "reason": ctx.policy.freeze_reason,
                 },
                 "max_batch_size": ctx.policy.max_batch_size,
+                "publish_mode": ctx.policy.publish_mode,
             },
             "engine": ctx.engine_info,
             "environment": ctx.environment,
@@ -154,6 +155,8 @@ def _engine_jobs(ctx: Context, warnings: list[str]) -> dict[int, dict[str, Any]]
             "auto_deploy": bool(full.get("auto_deploy")),
             "train_id": full.get("train_id") or None,
             "validation_base_sha": full.get("validation_base_sha") or None,
+            "combined_sha": full.get("deploy_sha") or full.get("validation_sha") or None,
+            "validated_at": full.get("validated_at") or None,
             "reason_code": job.get("reason_code"),
             "outcome_category": outcome.get("category"),
             "retry_command": detail.get("retry_command"),
@@ -231,6 +234,61 @@ def _apply_ledger(ctx: Context, records: list[ChangeRecord]) -> None:
                     )
         state = "approved" if valid else ("stale" if stale else "none")
         record.approval = {"state": state, "scopes": sorted(set(valid)), "stale": stale}
+
+
+def handoff_stale_reason(ctx: Context, data: dict[str, Any]) -> str | None:
+    """Why a hand-off no longer describes what would be published, if it does not."""
+
+    if data.get("policy_hash") != ctx.trust.policy_hash:
+        return "the verification policy changed since validation"
+    if data.get("destination") != ctx.destination:
+        return "the publication destination changed since validation"
+    validated = str(data.get("target_sha") or "")
+    if not ctx.target_sha or validated == ctx.target_sha:
+        return None
+    if not is_sha(validated) or ctx.git.resolve(validated) is None:
+        return "the validated base commit is no longer available"
+    members = [
+        str(member.get("source_sha"))
+        for member in data.get("members") or []
+        if is_sha(str(member.get("source_sha"))) and ctx.git.resolve(str(member["source_sha"]))
+    ]
+    # Train members landing in turn is the expected progress of a hand-off.
+    # Anything else on the target means the tested combination is not what
+    # would land any more.
+    foreign = ctx.git.foreign_commits(ctx.target_sha, validated, members)
+    if foreign:
+        return (
+            f"{len(foreign)} other commit(s) landed on {ctx.target_branch} since validation"
+        )
+    return None
+
+
+def _apply_handoffs(ctx: Context, records: list[ChangeRecord]) -> None:
+    """Attach each change's latest hand-off, with whether it still holds."""
+
+    by_id = {record.change_id: record for record in records}
+    latest: dict[str, dict[str, Any]] = {}
+    for event in ctx.ledger.by_type("publication_handoff"):
+        data = event["data"]
+        if data.get("target") != ctx.target_branch:
+            continue
+        for member in data.get("members") or []:
+            if member.get("change_id") in by_id:
+                latest[str(member["change_id"])] = {**data, "handoff_id": event["id"]}
+    reasons: dict[str, str | None] = {}
+    for change, data in latest.items():
+        identifier = str(data["handoff_id"])
+        if identifier not in reasons:
+            reasons[identifier] = handoff_stale_reason(ctx, data)
+        by_id[change].handoff = {
+            "handoff_id": identifier,
+            "publisher": data.get("publisher"),
+            "validated_target_sha": data.get("target_sha"),
+            "combined_sha": data.get("combined_sha"),
+            "combined_tree": data.get("combined_tree"),
+            "stale": reasons[identifier],
+        }
 
 
 def _equivalence(ctx: Context, records: list[ChangeRecord]) -> None:
@@ -440,6 +498,21 @@ def _decide(
         if note.get("kind") == "hold":
             add("held", f"held by {note.get('by') or 'an agent'}: {note.get('reason') or ''}")
 
+    handoff = record.handoff
+    if handoff and handoff["stale"]:
+        add(
+            "handoff_stale",
+            f"an earlier hand-off no longer holds ({handoff['stale']}); validate again",
+            severity="info",
+        )
+    elif handoff:
+        add(
+            "handed_off",
+            f"validated and handed to the {handoff['publisher']}; nothing more to do here "
+            "unless the hand-off goes stale",
+            severity="info",
+        )
+
     reasons = record.admission["reasons"]
     if any(item["severity"] == "blocked" for item in reasons):
         underlying = BLOCKED
@@ -459,6 +532,9 @@ def _decide(
             "retry_command": job["retry_command"],
         }
         record.admission["decision"] = QUEUED
+    elif handoff and not handoff["stale"] and underlying == ADMIT:
+        record.queue = {"state": "handed_off", "job_id": None}
+        record.admission["decision"] = HANDED_OFF
     else:
         record.admission["decision"] = underlying
 
@@ -479,6 +555,7 @@ def build_plan(ctx: Context) -> Plan:
         warnings.append(f"{ctx.ledger.skipped_lines} unreadable ledger line(s) were ignored")
 
     _apply_ledger(ctx, records)
+    _apply_handoffs(ctx, records)
     _equivalence(ctx, records)
     for record in records:
         if record.merged_equivalent:
@@ -672,3 +749,51 @@ def validation_notes(plan: Plan) -> list[dict[str, Any]]:
                 }
             )
     return notes
+
+
+def handoff_overview(ctx: Context) -> list[dict[str, Any]]:
+    """Progress of each hand-off for this pool, read from the target itself."""
+
+    git = ctx.git
+    overview: list[dict[str, Any]] = []
+    for event in ctx.ledger.by_type("publication_handoff"):
+        data = event["data"]
+        if data.get("target") != ctx.target_branch or not ctx.target_sha:
+            continue
+        members = [m for m in data.get("members") or [] if isinstance(m, dict)]
+        landed = [
+            m
+            for m in members
+            if is_sha(str(m.get("source_sha")))
+            and git.resolve(str(m["source_sha"]))
+            and git.is_ancestor(str(m["source_sha"]), ctx.target_sha)
+        ]
+        stale = handoff_stale_reason(ctx, data)
+        # The tree is the one check that does not depend on how the publisher
+        # shaped history: same content as validated, or not.
+        tree_matches = git.tree_of(ctx.target_sha) == data.get("combined_tree")
+        if tree_matches:
+            state = "published_as_validated"
+        elif len(landed) == len(members) and not stale:
+            state = "published_differs_from_validated"
+        elif stale:
+            state = "stale"
+        elif landed:
+            state = "in_progress"
+        else:
+            state = "awaiting_publication"
+        overview.append(
+            {
+                "handoff_id": event["id"],
+                "at": event["ts"],
+                "publisher": data.get("publisher"),
+                "state": state,
+                "members": len(members),
+                "landed": len(landed),
+                "stale_reason": stale,
+                "validated_target_sha": data.get("target_sha"),
+                "combined_tree": data.get("combined_tree"),
+                "needs_human": state == "published_differs_from_validated",
+            }
+        )
+    return overview[-10:]
