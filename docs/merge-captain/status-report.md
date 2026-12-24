@@ -116,6 +116,30 @@ pinned by `tests/merge_captain/test_captain_review_regressions.py`:
 | Branch with unrelated history | admitted with an empty file list | blocked as `unrelated_history` |
 | Minor | an option-shaped commit subject broke enqueue; an imported event without a timestamp broke planning; an unchecked cancel; a revoked approval left a pre-approved job armed | values passed as `--name=value`; malformed events ignored; cancel result reported; revoking `publish` cancels the armed job |
 
+## Addendum, 2026-12-22: hand-off mode and pilot surveys
+
+A read-only survey of the three pilot repositories showed that none of them
+should have mergetrain push its target branch: one routes every merge through
+its own broker, one publishes on every push to its only branch, and one
+declines merge automation. Merge Captain therefore gained **hand-off mode**
+([ADR 0002](adr-0002-handoff-mode.md)): it validates the combination, writes
+an ordered manifest, and leaves publication to the repository's own process.
+
+| Added | Where |
+| --- | --- |
+| `publish.mode: handoff`, `publish.publisher` | `policy.py` |
+| `execute` writes a manifest, releases the queue, never pushes | `operations.py` |
+| `handed_off` decision; staleness when anything else lands | `planner.py` |
+| Outcome verified by comparing trees | `handoff_overview` |
+| Tests with a simulated external publisher (merge commits, squashes, an altered merge, a foreign commit) | `tests/merge_captain/test_captain_handoff.py` |
+| Dossier guide rewritten from the survey | [pilot-dossier.md](pilot-dossier.md) |
+
+Test results after this addition are in the pull request that introduced it.
+The limitations below still apply, with two additions: nothing technical stops
+a person from running `mergetrain deploy` by hand in a hand-off repository, and
+tree verification is conclusive only while nothing else lands on the target
+between a hand-off and its last member.
+
 ## Remaining limitations
 
 1. **Windows is untested** for Merge Captain. The package is plain Python and
@@ -147,8 +171,8 @@ pinned by `tests/merge_captain/test_captain_review_regressions.py`:
     branch built on an earlier state of another must be rebased before either
     is admitted.
 12. **Release is assessment only.** Nothing promotes to production.
-13. **The Dossier guide is unverified against Dossier itself**, which this work
-    could not read.
+13. **The Dossier guide is based on a read-only survey**; its gate commands
+    have not been run there, and the policy lists are a starting point.
 ## Deferred features
 
 | Phase | Feature |
@@ -162,5 +186,5 @@ pinned by `tests/merge_captain/test_captain_review_regressions.py`:
 
 1. Review this pull request; it is not merged and nothing was deployed.
 2. Run stage 1 of the [pilot guide](pilot-dossier.md) on a disposable copy.
-3. Confirm Dossier's branch names, gates and protected paths, then decide on
-   stage 2.
+3. Decide on stage 2: one reviewed pull request that adds the two
+   configuration files to Dossier.

@@ -25,6 +25,8 @@ A change's `admission.decision` is one of:
 - `hold`: waits on something an owner or a person can supply.
 - `blocked`: policy forbids it as it stands.
 - `queued`: mergetrain already holds this exact commit.
+- `handed_off`: validated here and handed to the repository's own publisher;
+  nothing to do unless the hand-off goes stale.
 - `merged`: the target already contains it.
 
 `admission.reasons[]` lists every unmet criterion with `code`, `detail` and
@@ -72,6 +74,34 @@ person's confirmation, and `--unattended` then refuses with
 `nothing_to_publish`. `published[]` is what was observed on the remote itself.
 A non-null `recovery` means the engine's own record is incomplete and names the
 command and approval it needs.
+
+## Hand-off mode
+
+With `publish.mode: handoff` in the policy, mergetrain never publishes. The
+repository's own publisher (a merge broker, a reviewed pull request) remains the
+only path onto the target branch.
+
+```sh
+captain execute --json                          # after validate
+captain execute --write-manifest handoff.json   # also save the manifest
+captain queue --branch NAME --revalidate        # test a handed-off change again
+```
+
+`execute` returns `kind: "handoff"` with `result`:
+
+- `handed_off`: `manifest.members[]` lists the validated changes in the order
+  to publish, each with its exact `source_sha`; `combined_tree` is the content
+  that was tested. The engine queue is released.
+- `nothing_to_hand_off`: nothing is validated yet.
+- `validation_stale`: the target moved after validation; queue and validate
+  again. Nothing is handed on.
+
+`--interactive` and `--unattended` refuse with `publication_external`.
+
+`status` reports `handoffs[]` with a `state`: `awaiting_publication`,
+`in_progress`, `published_as_validated` (the target's tree equals the tested
+tree), `published_differs_from_validated` (stop and tell the user), or `stale`
+(something else landed; those changes return to `admit`).
 
 ## Resume
 

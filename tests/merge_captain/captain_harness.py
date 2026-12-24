@@ -196,6 +196,26 @@ class Sandbox:
         self.git("push", "-q", "origin", self.target, cwd=clone)
         return self.git("rev-parse", "HEAD", cwd=clone)
 
+    def external_publish(self, *branches: str, squash: bool = False) -> str:
+        """Merge branches into the remote target as another publisher would.
+
+        This stands in for a merge broker or a host merge button: it works from
+        its own clone and never touches the mergetrain queue.
+        """
+
+        for name in branches:
+            self.git("push", "-q", "origin", name)
+        clone = self.root / f"publisher-{len(list(self.root.iterdir()))}"
+        run(["git", "clone", "-q", "-b", self.target, self.remote.as_uri(), str(clone)], self.root)
+        for name in branches:
+            if squash:
+                self.git("merge", "-q", "--squash", f"origin/{name}", cwd=clone)
+                self.git("commit", "-q", "-m", f"{name} (squashed)", cwd=clone)
+            else:
+                self.git("merge", "-q", "--no-ff", "-m", f"Merge {name}", f"origin/{name}", cwd=clone)
+        self.git("push", "-q", "origin", self.target, cwd=clone)
+        return self.git("rev-parse", "HEAD", cwd=clone)
+
     def remote_tip(self) -> str:
         return run(["git", "rev-parse", f"refs/heads/{self.target}"], self.remote).stdout.strip()
 

@@ -146,6 +146,10 @@ class Policy:
     freeze_active: bool = False
     freeze_reason: str = ""
     publish_unattended: bool = False
+    # "engine": mergetrain publishes. "handoff": an external publisher does,
+    # and Merge Captain stops at a validated, ordered manifest.
+    publish_mode: str = "engine"
+    publisher: str = "external publisher"
     require_durable_state: bool = True
     require_admission: bool = True
     release_source: str | None = None
@@ -294,8 +298,12 @@ def parse_policy(raw: bytes, *, path: Path | None = None) -> Policy:
     publish = _mapping(
         top.get("publish"),
         "publish",
-        {"unattended", "require_durable_state", "require_admission"},
+        {"unattended", "require_durable_state", "require_admission", "mode", "publisher"},
     )
+    publish_mode = _choice(publish.get("mode"), "publish.mode", "engine", ("engine", "handoff"))
+    if publish_mode == "handoff" and publish.get("unattended") is True:
+        # Contradictory settings are refused, never resolved by picking one.
+        raise _fail("`publish.unattended` cannot be true when `publish.mode` is handoff")
     release = _mapping(top.get("release"), "release", {"source", "target"})
     limits = _mapping(
         top.get("limits"), "limits", {"engine_timeout_seconds", "max_candidates", "retry_attempts"}
@@ -393,6 +401,8 @@ def parse_policy(raw: bytes, *, path: Path | None = None) -> Policy:
         freeze_active=_boolean(freeze.get("active"), "admission.freeze.active", False),
         freeze_reason=str(freeze.get("reason") or ""),
         publish_unattended=_boolean(publish.get("unattended"), "publish.unattended", False),
+        publish_mode=publish_mode,
+        publisher=_string(publish.get("publisher"), "publish.publisher") or "external publisher",
         require_durable_state=_boolean(
             publish.get("require_durable_state"), "publish.require_durable_state", True
         ),

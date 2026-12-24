@@ -54,11 +54,31 @@ def test_invalid_policy_is_rejected_not_guessed(text: str) -> None:
 def test_shipped_examples_are_valid_policies() -> None:
     examples = sorted((Path(__file__).resolve().parents[2] / "examples/merge-captain").glob("*.yaml"))
 
-    assert len(examples) == 3
+    assert len(examples) == 4
     for example in examples:
         policy = parse_policy(example.read_bytes())
         assert policy.publish_unattended is False, example.name
         assert ".mergetrain.yaml" in policy.protected_paths, example.name
+    modes = {example.name.split(".")[0]: parse_policy(example.read_bytes()).publish_mode for example in examples}
+    assert modes == {"generic-git": "engine", "github": "engine", "pilot": "engine", "handoff": "handoff"}
+
+
+def test_pilot_guide_configurations_load(tmp_path: Path) -> None:
+    import re
+
+    from mergetrain.config import load_config
+
+    guide = Path(__file__).resolve().parents[2] / "docs/merge-captain/pilot-dossier.md"
+    engine, policy = re.findall(r"```yaml\n(.*?)```", guide.read_text(encoding="utf-8"), re.S)
+    (tmp_path / ".mergetrain.yaml").write_text(engine, encoding="utf-8")
+
+    loaded = load_config(repo=tmp_path)
+    parsed = parse_policy(policy.replace("<owner>", "example-org").encode())
+
+    assert [gate.name for gate in loaded.gates] == ["install", "lint", "typecheck", "tests"]
+    assert parsed.target_branch == loaded.git.integration_branch == "main"
+    # The pilot never lets mergetrain publish.
+    assert parsed.publish_mode == "handoff" and parsed.publish_unattended is False
 
 
 def test_path_patterns() -> None:

@@ -37,6 +37,7 @@ EVENT_TYPES = frozenset(
         "submission_receipt",
         "submission_cancelled",
         "publication_observed",
+        "publication_handoff",
     }
 )
 APPROVAL_SCOPES = ("queue", "validate", "publish", "release", "policy-change")

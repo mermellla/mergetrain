@@ -1,0 +1,49 @@
+# Merge Captain in front of a repository's own publisher (hand-off mode).
+#
+# Use this where something else is the only sanctioned path onto the target
+# branch: a merge broker, or a reviewed pull request that a person merges.
+# Merge Captain discovers, orders and validates changes together; `execute`
+# then writes an ordered manifest and stops. mergetrain never pushes, so its
+# identity needs no push credential (and should not have one).
+version: 1
+
+target:
+  branch: dev                # must equal git.integration_branch in .mergetrain.yaml
+  remote: origin
+
+discovery:
+  sources: [worktrees, local-branches, remote-branches, handoffs, host]
+  include: ["agent/*", "codex/*", "claude/*"]
+  exclude: [dev, staging, main]
+
+# Optional: open proposals, reviews and checks as read-only evidence.
+host:
+  adapter: github
+  repository: example-org/example-app
+
+# Everything the repository's own governance freezes belongs here: a change to
+# any of it is blocked from the queue and goes through that governance instead.
+protected_paths:
+  - .mergetrain.yaml
+  - .merge-captain.yaml
+  - .github/workflows/**
+  - scripts/release/**
+  - scripts/policy/**
+  - scripts/qa/**
+
+risk:
+  rules:
+    - name: data-and-billing
+      paths: ["**/migrations/**", "src/billing/**"]
+      level: high
+
+admission:
+  max_batch_size: 5
+  require_approval: [high, critical]
+
+dependencies:
+  on_suspected: serialize
+
+publish:
+  mode: handoff
+  publisher: merge broker

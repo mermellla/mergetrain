@@ -37,7 +37,7 @@ exit code alone: `ok`, then `result`, then each item's `reasons`.
 | `diagnose` | Classify failures and blocked admissions | asked to inspect |
 | `queue` | Enqueue the changes the user selected | the user named changes to queue |
 | `validate` | Merge and test the queue; never pushes | the user asked to validate |
-| `execute` | Stops at the engine's confirmation, or publishes pre-approved changes | the user asked to publish |
+| `execute` | Stops at the engine's confirmation, or publishes pre-approved changes; in hand-off mode, writes the ordered manifest for the repository's own publisher and pushes nothing | the user asked to publish or hand off |
 | `resume` | Reconcile an interrupted session; pushes nothing | asked to resume |
 | `release` | Assess a development-to-production promotion; changes nothing | asked to assess a release |
 
@@ -58,7 +58,9 @@ next step needs authority you were not given, report and stop.
 3. **Publication is confirmed by a person.** Plain `execute` returns
    `awaiting_confirmation`; show the train and destination and stop. The person
    runs the shown `mergetrain deploy` (or confirms through the mergetrain MCP
-   tool). Never copy a train ID or plan hash anywhere.
+   tool). Never copy a train ID or plan hash anywhere. When the result is
+   `handed_off`, the repository's own publisher merges: relay the order and
+   stop. A manifest approves nothing, and you never merge its members yourself.
 4. **Refusals stand.** For `policy_drift`, `queue_audit_failed`,
    `recovery_required`, `target_not_current`, `freeze_active`,
    `ephemeral_state`, `protected_path_change` or any `needs_human: true`,
