@@ -41,13 +41,16 @@ Minimum tested engine: **3.8.0**.
 
 ## Local modifications to upstream files
 
-Everything else Merge Captain adds is in new paths. These are the only edits to
+Everything else this fork adds is in new paths. These are the only edits to
 files that upstream owns, kept minimal so merges stay mechanical:
 
 | File | Change | On conflict |
 | --- | --- | --- |
-| `pyproject.toml` | adds the `merge-captain` console script, `src/merge_captain` to the wheel and to mypy, the skill bundle (`force-include`), and `UPSTREAM.md` to the sdist | keep upstream's side, then re-add the lines marked `Fork addition` |
-| `CHANGELOG.md` | one entry under `## Unreleased` | upstream's `.gitattributes` merges this file with Git's union driver, so it normally needs nothing; after an upstream release, move the Merge Captain entry back under the newest `## Unreleased` if it was folded into a dated heading |
+| `pyproject.toml` | adds the `merge-captain` console script, `src/merge_captain` to the wheel and to mypy, the skill bundle (`force-include`), and `UPSTREAM.md` to the sdist; removes `CLAUDE.md` from the sdist | keep upstream's side, then re-add the lines marked `Fork addition` |
+| `CHANGELOG.md` | fork entries under `## Unreleased` | upstream's `.gitattributes` merges this file with Git's union driver, so it normally needs nothing; after an upstream release, move the fork entries back under the newest `## Unreleased` if they were folded into a dated heading |
+| `CLAUDE.md` | removed; this fork keeps its agent instructions in `AGENTS.md` only | keep the file deleted; copy any new upstream rule into `AGENTS.md` |
+| `AGENTS.md` | adds the generated protocol block and the rules that only `CLAUDE.md` had | keep both sides, then run `python scripts/check_agent_protocol.py --write` |
+| `scripts/check_agent_protocol.py`, `docs/development.md`, `docs/mobile.md` | name `AGENTS.md` where upstream names `CLAUDE.md` | keep upstream's side, then rename again |
 
 New paths (never touched by upstream, so they cannot conflict):
 
@@ -84,7 +87,7 @@ upstream's plugin manifests, marketplaces or skills were modified.
    git merge upstream/main
    ```
 
-   Resolve the two files in the table above as described.
+   Resolve the files in the table above as described.
 
 3. Verify both layers:
 

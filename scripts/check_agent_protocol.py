@@ -18,7 +18,7 @@ from mergetrain.snapshot import NEXT_ACTION_VALUES  # noqa: E402
 START = "<!-- BEGIN GENERATED: mergetrain-agent-protocol -->"
 END = "<!-- END GENERATED: mergetrain-agent-protocol -->"
 SURFACES = (
-    ROOT / "CLAUDE.md",
+    ROOT / "AGENTS.md",
     ROOT / "llms.txt",
     ROOT / "llms-full.txt",
     ROOT / "integrations/claude/plugin/skills/mergetrain/SKILL.md",
@@ -28,7 +28,6 @@ SURFACES = (
 CORE_COMMANDS = ("init", "status", "enqueue", "validate", "deploy", "inspect")
 GRAMMAR_SURFACES = (
     ROOT / "AGENTS.md",
-    ROOT / "CLAUDE.md",
     ROOT / "README.md",
     ROOT / "llms.txt",
     ROOT / "llms-full.txt",

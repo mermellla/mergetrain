@@ -16,6 +16,11 @@
   target branch. `execute` then writes an ordered manifest of the validated
   changes and never publishes; `status` checks what landed against the tree
   that was tested. Engine behavior is unchanged.
+- Keep this repository's agent instructions in one file, `AGENTS.md`, so that any
+  coding agent reads the same rules. `CLAUDE.md` is removed, its unique rules and
+  the generated protocol block moved to `AGENTS.md`, and
+  `scripts/check_agent_protocol.py` now guards that copy. `mergetrain init` still
+  writes both sidecars for repositories that use mergetrain.
 
 ## 3.8.0 - 2026-12-18
 

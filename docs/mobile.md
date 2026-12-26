@@ -4,7 +4,7 @@ mergetrain is a local CLI: the queue, the git worktrees, and the deploy all run 
 
 This repo ships two things that make that work well:
 
-- [`CLAUDE.md`](../CLAUDE.md) — tells the on-machine agent how to operate the queue safely (read state first, validate freely, **confirm before deploy**).
+- [`AGENTS.md`](../AGENTS.md) — tells the on-machine agent how to operate the queue safely (read state first, validate freely, **confirm before deploy**).
 - `scripts/mt-status.sh`, `scripts/mt-validate.sh`, `scripts/mt-deploy.sh` — thin phone-friendly wrappers over the three core commands.
 
 > Prefer a terminal? You can also drive a running session with **Remote Control** (`claude remote-control`) or just SSH in from a phone terminal app — see [Alternatives](#alternatives).
@@ -29,7 +29,7 @@ That's it — the same conversation now syncs between phone and desktop. Full de
 
 ## How it works with mergetrain
 
-You send a short message from your phone. On your Mac, Claude reads [`CLAUDE.md`](../CLAUDE.md), runs the right `mergetrain` commands in your repo, and replies with a short summary (plus a push notification when it's done or needs your go-ahead).
+You send a short message from your phone. On your Mac, Claude reads [`AGENTS.md`](../AGENTS.md), runs the right `mergetrain` commands in your repo, and replies with a short summary (plus a push notification when it's done or needs your go-ahead).
 
 **Deploy policy: approve a clear scope, then finish.** Status checks and
 `validate` run freely. You can either approve one human-readable deploy
@@ -68,7 +68,7 @@ If the Desktop app is closed or the machine sleeps, Dispatch can't run your task
 
 ## Safety
 
-Dispatch gives your phone a path to real actions on your computer — including running deploys, and reading/moving/deleting files. mergetrain's design helps (every deploy needs an explicit `--deploy`, and `CLAUDE.md` requires confirmation first), but treat it seriously:
+Dispatch gives your phone a path to real actions on your computer — including running deploys, and reading/moving/deleting files. mergetrain's design helps (every deploy needs an explicit `--deploy`, and `AGENTS.md` requires confirmation first), but treat it seriously:
 
 - Keep deploy **manual-confirm** (the default here). Don't switch to `--auto`/`daemon` for remote use unless you fully trust unattended deploys.
 - Know how to stop it fast: quit the Claude Desktop app, or turn off file access in the Dispatch setup screen.
