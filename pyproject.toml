@@ -168,7 +168,6 @@ include = [
   "/CHANGELOG.md",
   "/SECURITY.md",
   "/AGENTS.md",
-  "/CLAUDE.md",
   "/llms.txt",
   "/llms-full.txt",
   "/plugin.json",

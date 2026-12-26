@@ -252,7 +252,7 @@ claude plugin validate . --strict
 python scripts/check_agent_protocol.py
 ```
 
-The generated block in `CLAUDE.md` and the plugin's operating skill come
+The generated block in `AGENTS.md` and the plugin's operating skill come
 from the CLI's `render_agent_contract()` output. After intentionally changing
 that contract, run `python scripts/check_agent_protocol.py --write` and review
 the result. The checker also requires the skill reference tables to enumerate every
